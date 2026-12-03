@@ -486,11 +486,10 @@ def _words(n: int, tag: str) -> str:
 
 
 def test_a_run_hashes_as_its_words_do():
-    from server.core.hashing import sha256_value
-    from server.memory.domain.refusals import _Runs
+    from server.core.hashing import StringRuns, sha256_value
 
-    words = tokens('Ünïcode "quoted" back\\slash 中文 😀, and: punctuation!')
-    runs = _Runs(words)
+    words = tokens('Ünïcode "quoted" back\\slash 中文 😀, and: punctuation!\x00\ud800')
+    runs = StringRuns(words)
     for start in range(len(words)):
         for units in range(1, len(words) - start + 1):
             assert runs.digest(start, units) == sha256_value(words[start : start + units])
@@ -564,12 +563,13 @@ class _Policy:
 
 
 @pytest.mark.parametrize("native", [False, True])
-@pytest.mark.parametrize(("deleted", "tokens_written"), [(1, 4_300), (3, 1_400), (3, 20_000)])
+@pytest.mark.parametrize(("deleted", "tokens_written"), [(1, 4_300), (3, 1_500), (3, 20_000)])
 async def test_a_write_holding_no_deleted_value_passes_whatever_was_deleted(
     native, deleted, tokens_written
 ):
-    """One deleted 60-token value used to refuse a 4,300-token write as too large to
-    verify, and three such values a 1,400-token one."""
+    """A long write passes deleted values it does not hold. A check that hashed every
+    position of the write for each deleted length would exceed the work bound at 4,300
+    tokens for one deleted 60-token value and at 1,500 tokens for three."""
     from server.core.errors import ValidationError
     from server.memory.store import refusals as policy
 

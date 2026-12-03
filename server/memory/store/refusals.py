@@ -331,11 +331,13 @@ async def _matches_clickhouse(
     }
     in_scope = "FROM loom.memory_refusals WHERE org={org:String} AND " + scope
     # A literal too long to look for everywhere is found through its anchor once it
-    # carries the `anchored` mark (`refusals.literal`).
+    # carries the `anchored` mark (`refusals.literal`). The filter names the table's
+    # `units`: the bare name is the Int64 output alias.
     lengths = await ch.query_all(
         f"SELECT DISTINCT toInt64(units) AS units {in_scope} AND kind='literal' "
-        "AND units <= {max:UInt32} AND (units <= {anchor:UInt32} OR "
-        "(scope_kind, scope_value, user_id, units, digest) NOT IN (SELECT scope_kind, "
+        "AND memory_refusals.units <= {max:UInt32} AND (memory_refusals.units <= "
+        "{anchor:UInt32} OR (scope_kind, scope_value, user_id, memory_refusals.units, "
+        "digest) NOT IN (SELECT scope_kind, "
         f"scope_value, user_id, units, digest {in_scope} AND kind='anchored' "
         "AND units <= {max:UInt32})) "
         f"UNION ALL SELECT toInt64(0) AS units FROM (SELECT 1 {in_scope} AND kind='anchor' "

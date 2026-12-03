@@ -433,6 +433,7 @@ async def _refusal_publication(ch: RecordingCH, c: dict[str, Any]) -> None:
     await refusals._matches_clickhouse(ch, key, [inspect("a removed passage")], erasure_only=True)
     long = " ".join(f"word{i}" for i in range(12))
     await refusals._matches_clickhouse(ch, key, [inspect(long)])
+    await refusals._matches_clickhouse(ch, key, [inspect(long)], erasure_only=True)
     await refusals._delete_old_vector(
         ch,
         {

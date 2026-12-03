@@ -2,27 +2,26 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
-from itertools import accumulate
 from typing import Any
 
 from server.core.errors import ValidationError
-from server.core.hashing import sha256_value
+from server.core.hashing import StringRuns, sha256_value
 
 Fingerprint = tuple[str, int, str]
 _WORDS = re.compile(r"\w+|[^\w\s]")
 # Hash calls one inspected value may take.
 # not a setting: fail-closed CPU safety ceiling for complete consent verification.
 _WORK_LIMIT = 250_000
-# Tokens of a deleted string's anchor. A string this short is looked for at every
-# position; a longer one only where a run of its first ANCHOR tokens appears, so what a
-# check costs does not grow with the number of long values deleted in its scope.
+# Protocol constant: the tokens a stored anchor hashes. Changing it leaves every recorded
+# anchor unmatched while its mark still exempts the literal from the every-position scan.
+# A string this short is looked for at every position; a longer one only where a run of
+# its first ANCHOR tokens appears.
 ANCHOR = 8
-# Tokens one hash call covers for about the cost of the call itself.
+# Tokens one hash call covers for about the cost of the call itself: a 300-token run
+# hashes in about 2.5 times an 8-token one.
 _TOKENS_PER_CALL = 200
 
 
@@ -75,21 +74,6 @@ def inspect(value: Any) -> tuple[set[Fingerprint], list[list[str]]]:
     return exact, text
 
 
-class _Runs:
-    """`sha256_value` of runs of one token list, cut from a single encoding of the list,
-    so a run costs one hash call rather than a serialization of its tokens."""
-
-    def __init__(self, words: list[str]) -> None:
-        encoded = [json.dumps(word).encode() for word in words]
-        self._joined = b",".join(encoded)
-        self._starts = list(accumulate((len(e) + 1 for e in encoded), initial=0))
-        self.size = len(words)
-
-    def digest(self, start: int, units: int) -> str:
-        run = self._joined[self._starts[start] : self._starts[start + units] - 1]
-        return hashlib.sha256(b"[" + run + b"]").hexdigest()
-
-
 class Scan:
     """What one inspected value could match, within one work budget: the `candidates`
     to look up (its subtrees and its runs of each `sizes` length), and, when `anchored`,
@@ -104,13 +88,13 @@ class Scan:
     ) -> None:
         exact, texts = inspected
         self.candidates: set[Fingerprint] = set(exact)
-        self.anchors: dict[str, list[tuple[_Runs, int]]] = {}
+        self.anchors: dict[str, list[tuple[StringRuns, int]]] = {}
         self._work = 0
         lengths = sorted(set(sizes))
         if not lengths and not anchored:
             return
         for words in texts:
-            runs = _Runs(words)
+            runs = StringRuns(words)
             for size in lengths:
                 starts = range(len(words) - size + 1)
                 self._spend(len(starts), size)

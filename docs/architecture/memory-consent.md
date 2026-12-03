@@ -23,11 +23,12 @@ A deleted string of at most eight tokens is looked for at every position of a la
 string. A longer one also records an anchor, the hash of its first eight tokens, and a
 mark that names its literal hash. The check hashes each eight-token run of the later
 string once, looks those hashes up as anchors, and hashes the full length only where an
-anchor matched. What a check costs therefore depends on the size of the write and not on
-how many values its scope deleted: at most one run per token for each short length
-deleted and one for the anchors. A long literal without the mark is looked for at every
-position. Each run is hashed from one encoding of the string, and the work bound counts
-hash calls.
+anchor matched. The hashing therefore grows with the write and the anchors it matches,
+not with how many values its scope deleted: one run per token for each short length
+deleted, one for the anchors, and one full-length hash per anchor match. A long literal
+without the mark is looked for at every position. Each run is hashed from one encoding of
+the string, and the work bound counts hash calls, a long run as several. The policy reads
+still scan the scope's literal rows, so their cost grows with the values the scope deleted.
 
 ClickHouse writers share admission leases with deletion and erasure. A successful delete
 records refusal under the exact head's write fence. Erasure blocks new intake while it
