@@ -15,8 +15,8 @@ from server.core.hashing import sha256_value
 
 Fingerprint = tuple[str, int, str]
 _WORDS = re.compile(r"\w+|[^\w\s]")
-# not a setting: fail-closed CPU safety ceiling for complete consent verification, in
-# hash calls over one inspected value.
+# Hash calls one inspected value may take.
+# not a setting: fail-closed CPU safety ceiling for complete consent verification.
 _WORK_LIMIT = 250_000
 # Tokens of a deleted string's anchor. A string this short is looked for at every
 # position; a longer one only where a run of its first ANCHOR tokens appears, so what a

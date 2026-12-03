@@ -542,7 +542,7 @@ class _Policy:
 
     def _hits(self, anchors: list[str], longest: int) -> list[dict]:
         return [
-            {"units": u, "digest": d}
+            {"units": u, "anchor": d}
             for kind, u, d in self.rows
             if kind == "anchor" and u <= longest and d in anchors
         ]

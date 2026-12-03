@@ -419,7 +419,7 @@ def _refusal_rows(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
     if "toInt64(units)" in sql:
         return [{"units": 0}]
     if "anchors" in params:
-        return [{"units": 12, "digest": params["anchors"][0]}]
+        return [{"units": 12, "anchor": params["anchors"][0]}]
     return []
 
 

@@ -351,12 +351,12 @@ async def _matches_clickhouse(
     hits: set[tuple[int, str]] = set()
     for batch in chunks(_anchors(scans)):
         rows = await ch.query_all(
-            f"SELECT DISTINCT toUInt32(units) AS units, toString(digest) AS digest {in_scope} "
+            f"SELECT DISTINCT units, toString(digest) AS anchor {in_scope} "
             "AND kind='anchor' AND units <= {max:UInt32} "
             "AND digest IN {anchors:Array(FixedString(64))}",
             params={**params, "anchors": batch},
         )
-        hits.update((int(r["units"]), str(r["digest"])) for r in rows)
+        hits.update((int(r["units"]), str(r["anchor"])) for r in rows)
     return await _found_clickhouse(ch, in_scope, params, _passages(scans, hits))
 
 
@@ -450,14 +450,14 @@ async def _matches_postgres(
     anchors = _anchors(scans)
     for start in range(0, len(anchors), 2000):
         rows = await conn.fetch(
-            "SELECT DISTINCT units, digest FROM loom.memory_refusals WHERE org=$1 AND "
+            "SELECT DISTINCT units, digest AS anchor FROM loom.memory_refusals WHERE org=$1 AND "
             + scope
             + " AND kind='anchor' AND units<=$4 AND digest = ANY($5::text[])",
             *key,
             longest,
             anchors[start : start + 2000],
         )
-        hits.update((int(r["units"]), str(r["digest"])) for r in rows)
+        hits.update((int(r["units"]), str(r["anchor"])) for r in rows)
     return await _found_postgres(conn, key, scope, _passages(scans, hits))
 
 
