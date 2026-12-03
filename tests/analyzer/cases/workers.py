@@ -413,6 +413,16 @@ async def _source_retirements(ch: RecordingCH, c: dict[str, Any]) -> None:
     await queue.write(item, pending=False, ch=ch)
 
 
+def _refusal_rows(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    """The scope holds an anchor, which one run of the long passage hits: the check then
+    reads the anchors and the passage behind it."""
+    if "toInt64(units)" in sql:
+        return [{"units": 0}]
+    if "anchors" in params:
+        return [{"units": 12, "digest": params["anchors"][0]}]
+    return []
+
+
 async def _refusal_publication(ch: RecordingCH, c: dict[str, Any]) -> None:
     from server.memory.app import extraction_queue as queue
     from server.memory.domain.refusals import inspect
@@ -421,6 +431,8 @@ async def _refusal_publication(ch: RecordingCH, c: dict[str, Any]) -> None:
     key = (ORG, NS, "alice")
     await refusals._matches_clickhouse(ch, key, [inspect("a removed passage")])
     await refusals._matches_clickhouse(ch, key, [inspect("a removed passage")], erasure_only=True)
+    long = " ".join(f"word{i}" for i in range(12))
+    await refusals._matches_clickhouse(ch, key, [inspect(long)])
     await refusals._delete_old_vector(
         ch,
         {
@@ -465,7 +477,11 @@ def cases() -> list[Case]:
             rows=_summary_page_rows,
         ),
         Case(
-            "memory.refusal_publication", "server.memory.store.refusals", _refusal_publication, {}
+            "memory.refusal_publication",
+            "server.memory.store.refusals",
+            _refusal_publication,
+            {},
+            rows=_refusal_rows,
         ),
         Case(
             "workers.source_retirements",

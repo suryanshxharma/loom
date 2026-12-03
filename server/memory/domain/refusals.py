@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
+from itertools import accumulate
 from typing import Any
 
 from server.core.errors import ValidationError
@@ -12,8 +15,15 @@ from server.core.hashing import sha256_value
 
 Fingerprint = tuple[str, int, str]
 _WORDS = re.compile(r"\w+|[^\w\s]")
-# not a setting: fail-closed CPU safety ceiling for complete consent verification.
+# not a setting: fail-closed CPU safety ceiling for complete consent verification, in
+# hash calls over one inspected value.
 _WORK_LIMIT = 250_000
+# Tokens of a deleted string's anchor. A string this short is looked for at every
+# position; a longer one only where a run of its first ANCHOR tokens appears, so what a
+# check costs does not grow with the number of long values deleted in its scope.
+ANCHOR = 8
+# Tokens one hash call covers for about the cost of the call itself.
+_TOKENS_PER_CALL = 200
 
 
 def tokens(text: str) -> list[str]:
@@ -21,10 +31,23 @@ def tokens(text: str) -> list[str]:
 
 
 def fingerprint(value: Any) -> list[Fingerprint]:
-    """One canonical hash and, for a string, a normalized literal fingerprint."""
+    """One canonical hash and, for a string, its normalized literal fingerprints."""
     out = [("value", 0, sha256_value(value))]
     if isinstance(value, str) and (words := tokens(value)):
-        out.append(("literal", len(words), sha256_value(words)))
+        out.extend(literal(words))
+    return out
+
+
+def literal(words: list[str]) -> list[Fingerprint]:
+    """The `literal` hash of a normalized string, which a check verifies. A string longer
+    than `ANCHOR` tokens adds its `anchor`, the hash of its first `ANCHOR` tokens, and an
+    `anchored` mark carrying its literal hash: a check finds a marked literal through its
+    anchor, and looks for a long literal without the mark at every position."""
+    whole = sha256_value(words)
+    out = [("literal", len(words), whole)]
+    if len(words) > ANCHOR:
+        out.append(("anchored", len(words), whole))
+        out.append(("anchor", len(words), sha256_value(words[:ANCHOR])))
     return out
 
 
@@ -52,32 +75,82 @@ def inspect(value: Any) -> tuple[set[Fingerprint], list[list[str]]]:
     return exact, text
 
 
-def candidates(
-    inspected: tuple[set[Fingerprint], list[list[str]]], sizes: Iterable[int]
-) -> set[Fingerprint]:
-    exact, texts = inspected
-    result = set(exact)
-    work = 0
-    sizes = set(sizes)
-    for words in texts:
-        for size in sizes:
-            work += max(0, len(words) - size + 1) * size
-            if size <= 0 or work > _WORK_LIMIT:
-                raise ValidationError("The value is too large to verify against refusal policy")
-            result.update(
-                ("literal", size, sha256_value(words[i : i + size]))
-                for i in range(len(words) - size + 1)
-            )
-    return result
+class _Runs:
+    """`sha256_value` of runs of one token list, cut from a single encoding of the list,
+    so a run costs one hash call rather than a serialization of its tokens."""
+
+    def __init__(self, words: list[str]) -> None:
+        encoded = [json.dumps(word).encode() for word in words]
+        self._joined = b",".join(encoded)
+        self._starts = list(accumulate((len(e) + 1 for e in encoded), initial=0))
+        self.size = len(words)
+
+    def digest(self, start: int, units: int) -> str:
+        run = self._joined[self._starts[start] : self._starts[start + units] - 1]
+        return hashlib.sha256(b"[" + run + b"]").hexdigest()
+
+
+class Scan:
+    """What one inspected value could match, within one work budget: the `candidates`
+    to look up (its subtrees and its runs of each `sizes` length), and, when `anchored`,
+    where each run of `ANCHOR` tokens starts, by its hash, for `passages`."""
+
+    def __init__(
+        self,
+        inspected: tuple[set[Fingerprint], list[list[str]]],
+        sizes: Iterable[int],
+        *,
+        anchored: bool,
+    ) -> None:
+        exact, texts = inspected
+        self.candidates: set[Fingerprint] = set(exact)
+        self.anchors: dict[str, list[tuple[_Runs, int]]] = {}
+        self._work = 0
+        lengths = sorted(set(sizes))
+        if not lengths and not anchored:
+            return
+        for words in texts:
+            runs = _Runs(words)
+            for size in lengths:
+                starts = range(len(words) - size + 1)
+                self._spend(len(starts), size)
+                self.candidates.update(("literal", size, runs.digest(i, size)) for i in starts)
+            if anchored and len(words) > ANCHOR:
+                starts = range(len(words) - ANCHOR + 1)
+                self._spend(len(starts), ANCHOR)
+                for i in starts:
+                    self.anchors.setdefault(runs.digest(i, ANCHOR), []).append((runs, i))
+
+    def passages(self, hits: Iterable[tuple[int, str]]) -> set[Fingerprint]:
+        """The literal hashes to look up where an anchor hit: for each long deleted string
+        of `units` tokens whose anchor is `digest`, the run of that length at each place
+        its anchor appears."""
+        found: set[Fingerprint] = set()
+        for units, digest in hits:
+            for runs, start in self.anchors.get(digest, ()):
+                if start + units <= runs.size:
+                    self._spend(1, units)
+                    found.add(("literal", units, runs.digest(start, units)))
+        return found
+
+    def _spend(self, calls: int, units: int) -> None:
+        self._work += calls * (1 + units // _TOKENS_PER_CALL)
+        if self._work > _WORK_LIMIT:
+            raise ValidationError("The value is too large to verify against refusal policy")
 
 
 def matches(value: Any, patterns: Iterable[Fingerprint]) -> bool:
     """Check complete JSON subtrees and literal passages; refuse an incomplete scan."""
     patterns = set(patterns)
-    return bool(
-        patterns
-        and patterns & candidates(inspect(value), [p[1] for p in patterns if p[0] == "literal"])
-    )
+    if not patterns:
+        return False
+    marked = {(u, d) for kind, u, d in patterns if kind == "anchored"}
+    sizes = {
+        u for kind, u, d in patterns if kind == "literal" and (u <= ANCHOR or (u, d) not in marked)
+    }
+    hits = {(u, d) for kind, u, d in patterns if kind == "anchor"}
+    scan = Scan(inspect(value), sizes, anchored=bool(hits))
+    return bool(patterns & scan.candidates or patterns & scan.passages(hits))
 
 
 EXTRACTION_CONTENT_FIELDS = frozenset(
@@ -180,5 +253,5 @@ def payload_fingerprints(payload: Mapping[str, Any]) -> set[Fingerprint]:
     for value in transcript_content(payload):
         exact, texts = inspect(value)
         result.update(exact)
-        result.update(("literal", len(words), sha256_value(words)) for words in texts if words)
+        result.update(p for words in texts if words for p in literal(words))
     return result

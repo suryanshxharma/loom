@@ -19,6 +19,16 @@ value in another JSON object does not bypass the check. These fingerprints compa
 content; they do not recognize arbitrary semantic paraphrases. Verification work is
 bounded and an incomplete check refuses the write.
 
+A deleted string of at most eight tokens is looked for at every position of a later
+string. A longer one also records an anchor, the hash of its first eight tokens, and a
+mark that names its literal hash. The check hashes each eight-token run of the later
+string once, looks those hashes up as anchors, and hashes the full length only where an
+anchor matched. What a check costs therefore depends on the size of the write and not on
+how many values its scope deleted: at most one run per token for each short length
+deleted and one for the anchors. A long literal without the mark is looked for at every
+position. Each run is hashed from one encoding of the string, and the work bound counts
+hash calls.
+
 ClickHouse writers share admission leases with deletion and erasure. A successful delete
 records refusal under the exact head's write fence. Erasure blocks new intake while it
 captures fingerprints and drains admitted sends before deleting content. Postgres stores
